@@ -66,17 +66,29 @@ class GmailReader:
 
 
     @cached(cache)
-    def list_messages(self, query='from:airbnb subject:"Reservation confirmed"', max_results=10) -> List[Dict]:
-        results = self.service.users().messages().list(
-            userId='me',
-            maxResults=max_results,
-            q=query
-        ).execute()
-        messages = results.get('messages', [])
-        message_data = list()
-        for msg in messages:
-            msg_data = self.get_message(msg['id'])
-            message_data.append(msg_data)
+    def list_messages(self, query='subject:"Reservation confirmed"', max_results=10) -> List[Dict]:
+        if max_results < 1:
+            raise ValueError("max_results must be at least 1")
+        message_data = []
+        page_token = None
+        seen_tokens = set()
+        while len(message_data) < max_results:
+            params = {
+                'userId': 'me',
+                'maxResults': min(500, max_results - len(message_data)),
+                'q': query,
+            }
+            if page_token is not None:
+                params['pageToken'] = page_token
+            results = self.service.users().messages().list(**params).execute()
+            for msg in results.get('messages', [])[:max_results - len(message_data)]:
+                message_data.append(self.get_message(msg['id']))
+            page_token = results.get('nextPageToken')
+            if page_token is None:
+                break
+            if not isinstance(page_token, str) or not page_token or page_token in seen_tokens:
+                raise ValueError("Invalid Gmail API response: invalid pagination token")
+            seen_tokens.add(page_token)
         return message_data
 
 

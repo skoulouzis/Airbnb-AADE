@@ -40,35 +40,44 @@ class AirbnbMailParser:
             print(f"Warning: Could not load spacy model: {e}")
             return None
 
-    def get_body(self, message: Dict) -> Optional[str]:
-        if isinstance(message.get('body'), str):
-            return message['body']
+    @staticmethod
+    def get_body(message: Dict) -> Optional[str]:
+        for key in ('body', 'text', 'text_body', 'plain'):
+            if isinstance(message.get(key), str) and message[key]:
+                return message[key]
 
-        if isinstance(message.get('text'), str):
-            return message['text']
+        def find_plain(part):
+            if part.get('filename'):
+                return None
+            data = part.get('body', {}).get('data')
+            if data and part.get('mimeType') in (None, 'text/plain'):
+                return base64.urlsafe_b64decode(data).decode(errors='ignore')
+            for child in part.get('parts', []):
+                text = find_plain(child)
+                if text is not None:
+                    return text
+            return None
 
-        payload = message.get('payload', {})
+        return find_plain(message.get('payload', {}))
 
-        if 'data' in payload.get('body', {}):
-            return base64.urlsafe_b64decode(
-                payload['body']['data']
-            ).decode(errors='ignore')
-
-        for part in payload.get('parts', []):
-            if part.get('mimeType') == 'text/plain':
-                data = part['body'].get('data')
-                if data:
-                    return base64.urlsafe_b64decode(data).decode(errors='ignore')
-
-        return None
-
-    def get_subject(self, message: Dict) -> Optional[str]:
-        """Extract the subject line from message headers."""
+    @staticmethod
+    def get_header(message: Dict, name: str) -> Optional[str]:
+        if isinstance(message.get(name.lower()), str):
+            return message[name.lower()]
+        if isinstance(message.get('headers'), dict):
+            for header_name, value in message['headers'].items():
+                if header_name.lower() == name.lower() and isinstance(value, str):
+                    return value
         headers = message.get('payload', {}).get('headers', [])
         for header in headers:
-            if header.get('name') == 'Subject':
+            if header.get('name', '').lower() == name.lower():
                 return header.get('value')
         return None
+
+    @staticmethod
+    def get_subject(message: Dict) -> Optional[str]:
+        """Extract the subject line from message headers."""
+        return AirbnbMailParser.get_header(message, 'subject')
 
     # ---------- Parsing ----------
     def parse_airbnb_email(self, text: Optional[str], subject: Optional[str] = None) -> Dict:
@@ -81,7 +90,11 @@ class AirbnbMailParser:
         body = re.sub(r'[\u00A0\u202F]', ' ', text)
 
         # First, try to extract guest name from "Identity verified" pattern
-        guest_name_identity = self.extract_guest_name(body)
+        forwarded_guest = re.search(
+            r'^Subject:\s*(?:Fwd:\s*)?Reservation confirmed\s*-\s*(.+?)\s+arrives\b',
+            body, flags=re.IGNORECASE | re.MULTILINE,
+        )
+        guest_name_identity = forwarded_guest.group(1).strip() if forwarded_guest else self.extract_guest_name(body)
         if guest_name_identity:
             data['guest'] = guest_name_identity
 
@@ -133,6 +146,13 @@ class AirbnbMailParser:
             data.setdefault('checkin', checkin_line.group(1).strip())
         if checkout_line:
             data.setdefault('checkout', checkout_line.group(1).strip())
+        for label, key in ((r'Check-in', 'checkin'), (r'Check-?out', 'checkout')):
+            date_line = re.search(
+                rf'^{label}\s*\n\s*([A-Za-z]{{3}},\s+[A-Za-z]{{3}}\s+\d{{1,2}},\s*\d{{4}})',
+                body, flags=re.IGNORECASE | re.MULTILINE,
+            )
+            if date_line:
+                data.setdefault(key, date_line.group(1).strip())
         # Fallback for table layout: "Check-in Checkout / Thu, Jun 4 Tue, Jun 9".
         date_table = re.search(
             r'Check-in\s+Checkout\s+([A-Za-z]{3},\s+[A-Za-z]{3}\s+\d{1,2})\s+([A-Za-z]{3},\s+[A-Za-z]{3}\s+\d{1,2})',
@@ -174,7 +194,7 @@ class AirbnbMailParser:
         if not value:
             return None
 
-        for fmt in ('%d %B %Y', '%B %d, %Y', '%a, %b %d %I:%M %p', '%a, %b %d'):
+        for fmt in ('%d %B %Y', '%B %d, %Y', '%a, %b %d, %Y', '%a, %b %d %I:%M %p', '%a, %b %d'):
             try:
                 parsed = datetime.strptime(value, fmt)
                 if fmt in ('%a, %b %d %I:%M %p', '%a, %b %d'):
@@ -307,6 +327,8 @@ class AirbnbMailParser:
                 year = datetime.now().year
             checkin = self._parse_reservation_date(parsed.get('checkin', ''), year)
             checkout = self._parse_reservation_date(parsed.get('checkout', ''), year)
+            if checkin is None or checkout is None:
+                raise ValueError(f"Could not parse both reservation dates for message {msg_data.get('id', '<unknown>')}")
             #
             parsed['checkin'] = checkin.strftime('%d/%m/%Y')
             parsed['checkout'] = checkout.strftime('%d/%m/%Y')
