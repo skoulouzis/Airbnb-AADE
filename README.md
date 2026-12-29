@@ -218,6 +218,8 @@ python run_climate_resilience_tax_declaration.py
 That prints the obligations summary. To take action for a specific period:
 
 ```bash
+AADE_USERNAME="your_username" \
+AADE_PASSWORD="your_password" \
 CLIMATE_PERIOD_HINT="02/2026" \
 CLIMATE_ACTION="submit" \
 python run_climate_resilience_tax_declaration.py
