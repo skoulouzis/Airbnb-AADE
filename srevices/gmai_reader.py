@@ -8,10 +8,15 @@ from cachetools import cached, TTLCache
 from email.utils import parsedate_to_datetime
 import os
 
+if __package__:
+    from .email_reader import EmailReader
+else:
+    from email_reader import EmailReader
+
 # Create a TTL cache with a maximum size of 100 and a TTL of 3600 seconds (1 hour)
 cache = TTLCache(maxsize=100, ttl=14400)
 
-class GmailReader:
+class GmailReader(EmailReader):
     SCOPES = ['https://www.googleapis.com/auth/gmail.readonly']
 
     def __init__(self, credentials_path='credentials.json', token_path='token.json'):

@@ -120,6 +120,14 @@ Airbnb address. `--query` adds an MX Forwarder full-text filter; searches only
 cover the first 1 KB of the body. `--max-results` limits candidates downloaded
 before the local confirmation/cancellation and sender checks.
 
+## Add an email account type
+
+Both `GmailReader` and `MXForwarderReader` implement the `EmailReader` abstract
+class in `srevices.email_reader`. New account types can subclass it and
+implement `list_messages(query=..., max_results=...)` and `get_message(id)`.
+Query syntax, extra filters, default limits, and message fields are
+provider-specific.
+
 ## Run tests
 
 ```bash

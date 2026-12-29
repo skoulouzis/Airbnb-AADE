@@ -9,13 +9,18 @@ from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import requests
 
+if __package__:
+    from .email_reader import EmailReader
+else:
+    from email_reader import EmailReader
+
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
-class MXForwarderReader:
+class MXForwarderReader(EmailReader):
     """Read stored emails from the MX Forwarder API."""
 
     BASE_URL = "https://mx-forwarder.com"
