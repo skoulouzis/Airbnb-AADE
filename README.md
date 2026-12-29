@@ -10,6 +10,22 @@ This project parses email messages from Airbnb and extracts:
 The reservation importer reads MX Forwarder or Gmail emails and saves parsed
 reservations into a TinyDB database.
 
+## Quick start (all scripts)
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m playwright install chromium
+```
+
+Run any script from the repository root:
+
+- Reservation import (MX Forwarder/Gmail): `python main.py ...`
+- AADE short-term letting declaration: `python run_aade_declaration.py`
+- AADE climate resilience declaration: `python run_climate_resilience_tax_declaration.py`
+- MX Forwarder message reader: `python -m srevices.mx_forwarder_reader ...`
+
 ## Run the demo
 
 ```bash
@@ -138,13 +154,12 @@ python -m unittest discover -s tests
 
 The project includes `srevices/aade_declaration.py` to automate TAXISnet short-term letting declarations.
 
-Use the helper runner:
+Use the helper runner (credentials from environment variables):
 
 ```bash
 AADE_USERNAME="your_username" \
 AADE_PASSWORD="your_password" \
 AADE_PROPERTY_ID="0000" \
-AADE_FIELDS_JSON='{"guestName":"John Doe","arrivalDate":"21/05/2026"}' \
 AADE_SCREENSHOTS=true \
 AADE_SCREENSHOTS_DIR="aade_screenshots" \
 python run_aade_declaration.py
@@ -154,7 +169,9 @@ To perform a real submit, add `AADE_SUBMIT=true`.
 
 Screenshots are saved for each key step (page open, login submit, redirect, form open, fill, submit) so you can verify the automation flow.
 
-You can also store credentials/config in a JSON file (default path: `aade_credentials.json`):
+`run_aade_declaration.py` currently uses a built-in `declaration_data` payload; update it in that file before running if you want to submit different values.
+
+You can also store credentials/config in a JSON file (default path: `aade_credentials_secret.json`):
 
 ```json
 {
@@ -187,4 +204,26 @@ To use a different JSON path:
 ```bash
 AADE_CREDENTIALS_FILE="/path/to/aade_credentials.json" python run_aade_declaration.py
 ```
+
+## AADE climate resilience declaration automation
+
+The project also includes `srevices/climate_resilience_tax_declaration.py` and a runner:
+
+```bash
+AADE_USERNAME="your_username" \
+AADE_PASSWORD="your_password" \
+python run_climate_resilience_tax_declaration.py
+```
+
+That prints the obligations summary. To take action for a specific period:
+
+```bash
+AADE_USERNAME="your_username" \
+AADE_PASSWORD="your_password" \
+CLIMATE_PERIOD_HINT="02/2026" \
+CLIMATE_ACTION="submit" \
+python run_climate_resilience_tax_declaration.py
+```
+
+Use `CLIMATE_ACTION="edit"` to open edit mode instead of submit.
 
