@@ -18,6 +18,7 @@ try:
     )
     from selenium.webdriver.chrome.options import Options as ChromeOptions
     from selenium.webdriver.common.by import By
+    from selenium.webdriver.common.keys import Keys
     from selenium.webdriver.remote.webdriver import WebDriver
     from selenium.webdriver.support import expected_conditions as EC
     from selenium.webdriver.support.ui import WebDriverWait
@@ -30,6 +31,7 @@ except ImportError:  # pragma: no cover
     ElementNotInteractableException = RuntimeError  # type: ignore[assignment]
     ChromeOptions = None
     By = None
+    Keys = None
     WebDriver = Any
     EC = None
     WebDriverWait = None
@@ -44,6 +46,66 @@ DECLARATION_URL = (
 STATUS_SUBMITTED = "Έχει Υποβληθεί Δήλωση"
 STATUS_NOT_SUBMITTED = "Δεν έχει υποβληθεί δήλωση"
 STATUS_PENDING = "Υπάρχει δήλωση σε εκκρεμότητα"
+
+# ── Declaration form sections ────────────────────────────────────────────────
+# A is on page 1, the rest on page 2. Each maps a row option (stars for A, house
+# size for G2/E) to the field prefix of that row. Field names are case sensitive.
+SECTION_ROWS = {
+    "A": {"1-2": "AS12", "3": "AS3", "4": "AS4", "5": "AS5"},
+    "B": {None: "B"},
+    "G1": {None: "g1"},
+    "G2": {"under-80": "g3", "over-80": "g2"},
+    "D": {None: "d1"},
+    "E": {"under-80": "e1", "over-80": "e2"},
+}
+
+
+def build_section_fields(
+    section: str,
+    *,
+    stars: str | None = None,
+    size: int | None = None,
+    businesses: int | None = None,
+    rooms: int | None = None,
+    beds: int | None = None,
+    used_rooms: int | None = None,
+    daily_uses: int | None = None,
+    free_daily_uses: int | None = None,
+) -> dict[str, int]:
+    """Map the values of one declaration section to its form field names.
+
+    ``stars`` is only for section A and ``size`` (house area in m²) only for G2
+    and E; both select
+    the table row, so they are needed only with daily uses.
+    """
+    rows = SECTION_ROWS[section]
+    letter = section[0]
+    fields = {
+        "AHOTELSUM" if letter == "A" else f"{letter}CNT": businesses,
+        f"{letter}ROOMSUM": rooms,
+        f"{letter}BEDSUM": beds,
+        f"{letter}USEDROOMSUM": used_rooms,
+    }
+
+    if stars is not None and section != "A":
+        raise ValueError("Stars apply only to section A.")
+    if size is not None and section not in ("G2", "E"):
+        raise ValueError("Size applies only to sections G2 and E.")
+
+    if daily_uses is not None or free_daily_uses is not None:
+        option = stars
+        if section != "A" and size is not None:
+            option = "over-80" if size > 80 else "under-80"
+        if option not in rows:
+            hint = (
+                f"--stars ({', '.join(rows)})" if section == "A"
+                else "--size (house area in m², e.g. --size 95)"
+            )
+            raise ValueError(f"Section {section} daily uses require {hint}.")
+        fields[f"{rows[option]}DAILYUSESUM"] = daily_uses
+        fields[f"{rows[option]}FREEDAILYUSESUM"] = free_daily_uses
+
+    return {field: value for field, value in fields.items() if value is not None}
 
 
 @dataclass
@@ -104,7 +166,7 @@ class ClimateResilienceResidenceTaxDeclaration:
             for ob in obligations:
                 print(ob.period_label, ob.status)
             # Submit the first period that has not been submitted yet:
-            svc.submit_declaration_for_period("02/2026")
+            svc.submit_declaration_for_period(2)
 
     Notes:
     - TAXISnet may show a captcha or MFA step that requires manual interaction.
@@ -381,10 +443,17 @@ class ClimateResilienceResidenceTaxDeclaration:
         *period_hint* can be any substring that uniquely identifies the row,
         e.g. ``"02/2026"``, ``"2ος Μήνας"``, ``"01/02/2026"`` etc.
         """
+        if not period_hint.strip():
+            raise ValueError("Period hint must not be empty.")
         rows = self.driver.find_elements(By.CSS_SELECTOR, "tr.tblRow1, tr.tblRow2")
-        for row in rows:
-            if period_hint in row.text:
-                return row
+        matches = [row for row in rows if period_hint in row.text]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise ValueError(
+                f"Period hint '{period_hint}' matches multiple obligation rows. "
+                "Use a more specific period hint."
+            )
         self._take_screenshot(f"error_row_not_found_{period_hint}")
         raise ValueError(
             f"No obligation row found matching hint '{period_hint}'. "
@@ -410,55 +479,67 @@ class ClimateResilienceResidenceTaxDeclaration:
 
     # ── High-level actions ────────────────────────────────────────────────────
 
-    def submit_declaration_for_period(self, period_hint: str) -> None:
-        """Click the **Υποβολή** (Submit) button for the period matching
-        *period_hint*.
+    def submit_declaration_for_period(self, month: int) -> None:
+        """Click the **Υποβολή** (Submit) button in the row of *month*.
 
         This starts the declaration submission flow for that month.
 
         Args:
-            period_hint: Any substring of the period row that uniquely
-                         identifies it, e.g. ``"02/2026"``,
-                         ``"2ος Μήνας"``, ``"01/02/2026"``.
+            month: Month number, 1-12.
 
         Raises:
-            ValueError: If the row or the "Υποβολή" button is not found.
+            ValueError: If the month is out of range, or its row or "Υποβολή"
+                        button is not found.
 
         Example::
 
-            svc.submit_declaration_for_period("03/2026")  # March 2026
+            svc.submit_declaration_for_period(11)  # November
         """
+        if month not in range(1, 13):
+            raise ValueError(f"Month must be a number from 1 to 12, got {month!r}.")
         print(
             f"[ClimateResilienceResidenceTaxDeclaration] "
-            f"Clicking 'Υποβολή' for period matching: {period_hint!r}"
+            f"Clicking 'Υποβολή' for month {month}"
         )
-        self._click_action_button(period_hint, "Υποβολή")
-        self._take_screenshot(f"clicked_submit_{period_hint}")
+        # "/MM/" only occurs in that month's date range; "1ος Μήνας" would also match 11.
+        self._click_action_button(f"/{month:02d}/", "Υποβολή")
+        self._take_screenshot(f"clicked_submit_{month:02d}")
 
-    def edit_declarations_for_period(self, period_hint: str) -> None:
-        """Click the **Επεξεργασία Δηλώσεων** button for the period matching
-        *period_hint*.
 
-        Use this for months that already have a submitted or draft declaration.
+    # ── Declaration form ──────────────────────────────────────────────────────
+
+    def fill_declaration(self, values: dict[str, int]) -> None:
+        """Fill fields of an open declaration form. Nothing is saved or submitted.
 
         Args:
-            period_hint: Any substring of the period row that uniquely
-                         identifies it, e.g. ``"01/2026"``,
-                         ``"1ος Μήνας"``, ``"01/01/2026"``.
-
-        Raises:
-            ValueError: If the row or the "Επεξεργασία" button is not found.
-
-        Example::
-
-            svc.edit_declarations_for_period("01/2026")  # January 2026
+            values: Field name suffix to value, see :func:`build_section_fields`.
+                    Taxable days and amounts are computed by the page itself.
         """
-        print(
-            f"[ClimateResilienceResidenceTaxDeclaration] "
-            f"Clicking 'Επεξεργασία Δηλώσεων' for period matching: {period_hint!r}"
-        )
-        self._click_action_button(period_hint, "Επεξεργασία")
-        self._take_screenshot(f"clicked_edit_{period_hint}")
+        # Only section A is on page 1.
+        if any(not field.startswith("A") for field in values):
+            self._first_clickable(
+                [(By.CSS_SELECTOR, "input[name='_eventId_second']")]
+            ).click()
+
+        for field, value in values.items():
+            name = f"declaration.document.content.{field}"
+            element = self._first_visible([(By.NAME, name)])
+            element.clear()
+            # TAB fires onchange, which validates and recalculates the totals.
+            element.send_keys(str(value), Keys.TAB)
+            errors = self.driver.find_elements(By.ID, f"{name}error")
+            if any(error.text.strip() for error in errors):
+                self._take_screenshot(f"error_invalid_{field}")
+                raise ValueError(f"The page rejected value {value} for {field}.")
+
+        self._take_screenshot("filled_declaration")
+
+    def temporary_save_declaration(self) -> None:
+        """Click the temporary-save button on the open declaration."""
+        self._first_clickable(
+            [(By.CSS_SELECTOR, "input[name='_eventId_temporarySubmitDeclaration']")]
+        ).click()
+        self._take_screenshot("clicked_temporary_save")
 
     # ── Main entry point ──────────────────────────────────────────────────────
 
@@ -525,7 +606,7 @@ class ClimateResilienceResidenceTaxDeclaration:
             ) as svc:
                 svc.open_declaration_page()
                 svc.print_obligations_summary()
-                svc.submit_declaration_for_period("02/2026")
+                svc.submit_declaration_for_period(2)
         """
         creds = json.loads(Path(credentials_path).read_text())
         return cls(

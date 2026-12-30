@@ -8,7 +8,7 @@ from pathlib import Path
 
 from srevices.gmai_reader import GmailReader
 from srevices.gmail_airbnb_parser import AirbnbMailParser
-from srevices.mx_forwarder_reader import MXForwarderReader
+from srevices.mx_forwarder_reader import MXForwarder
 from srevices.reservation_store import ReservationStore
 
 
@@ -122,7 +122,7 @@ def main() -> None:
         messages = reader.list_messages(query=query, max_results=args.max_results)
     else:
         query = build_reservation_mail_query(args.year, args.month, args.query)
-        reader = MXForwarderReader(token_path=str(args.token))
+        reader = MXForwarder(token_path=str(args.token))
         messages = reader.list_messages(max_results=args.max_results, **query)
     messages = [message for message in messages if is_reservation_message(message)]
 

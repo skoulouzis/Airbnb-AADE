@@ -9,14 +9,14 @@ from email.utils import parsedate_to_datetime
 import os
 
 if __package__:
-    from .email_reader import EmailReader
+    from .email_reader import Email
 else:
-    from email_reader import EmailReader
+    from email_reader import Email
 
 # Create a TTL cache with a maximum size of 100 and a TTL of 3600 seconds (1 hour)
 cache = TTLCache(maxsize=100, ttl=14400)
 
-class GmailReader(EmailReader):
+class GmailReader(Email):
     SCOPES = ['https://www.googleapis.com/auth/gmail.readonly']
 
     def __init__(self, credentials_path='credentials.json', token_path='token.json'):
@@ -95,6 +95,10 @@ class GmailReader(EmailReader):
                 raise ValueError("Invalid Gmail API response: invalid pagination token")
             seen_tokens.add(page_token)
         return message_data
+
+
+    def send_notification(self, subject: str, text: str, *, to: str) -> None:
+        raise NotImplementedError("GmailReader is read-only and cannot send notifications.")
 
 
     def get_message(self, msg_id: str) -> Dict:

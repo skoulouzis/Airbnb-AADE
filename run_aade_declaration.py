@@ -51,8 +51,8 @@ def main() -> None:
                                             "aade_screenshots")))
 
     declaration_data = {
-        "arrival_date": "27/05/2026",
-        "departure_date": "31/05/2026",
+        "arrival_date": "01/12/2026",
+        "departure_date": "10/12/2026",
         "total_rent": "350,00",
         "payment_method": 'Μετρητά',
         "platform": 'Airbnb',

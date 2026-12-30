@@ -10,9 +10,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import requests
 
 if __package__:
-    from .email_reader import EmailReader
+    from .email import Email
 else:
-    from email_reader import EmailReader
+    from email import Email
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -20,8 +20,8 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-class MXForwarderReader(EmailReader):
-    """Read stored emails from the MX Forwarder API."""
+class MXForwarder(Email):
+    """Read stored emails and post notifications with the MX Forwarder API."""
 
     BASE_URL = "https://mx-forwarder.com"
 
@@ -102,6 +102,29 @@ class MXForwarderReader(EmailReader):
             raise ValueError("Invalid MX Forwarder API response: expected an email object")
         return email
 
+    def send_notification(self, subject: str, text: str, *, to: str) -> None:
+        """Store a message in the test inbox whose local part is ``to``.
+
+        The API cannot send mail; only test inboxes accept messages this way.
+        """
+        addresses = self._get("/api/addresses").get("addresses", [])
+        address = next(
+            (a for a in addresses if a.get("kind") == "test" and a.get("local_part") == to), None
+        )
+        if address is None:
+            raise ValueError(f"No MX Forwarder test inbox named '{to}'.")
+
+        response = requests.post(
+            f"{self.BASE_URL}/api/addresses/{address['id']}/messages",
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            json={"from": "workflow@airbnb-aade.invalid", "subject": subject, "text": text},
+            timeout=30,
+        )
+        if response.status_code != 202:
+            raise RuntimeError(
+                f"MX Forwarder notification failed with status code {response.status_code}: {response.text}"
+            )
+
     def _authenticate(self):
         api_key = self.api_key
         if api_key is None:
@@ -119,49 +142,3 @@ class MXForwarderReader(EmailReader):
             raise ValueError("Set MX_FORWARDER_API_KEY to your MX Forwarder API key")
         self.api_key = api_key
         return api_key
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Read stored emails from MX Forwarder.")
-    parser.add_argument("--email-id", help="Retrieve one email by ID.")
-    parser.add_argument("--address-id", help="Only list emails for this address ID.")
-    parser.add_argument("--query", help="MX Forwarder full-text search query.")
-    parser.add_argument("--tag", help="Only emails with this tag.")
-    parser.add_argument("--tag-prefix", help="Only emails with tags starting with this prefix.")
-    parser.add_argument("--to", help="Filter by recipient.")
-    parser.add_argument("--from", dest="from_", help="Filter by sender.")
-    parser.add_argument("--subject", help="Filter by subject substring.")
-    parser.add_argument("--after", help="Received after this ISO-8601 time or epoch milliseconds.")
-    parser.add_argument("--before", help="Received before this ISO-8601 time or epoch milliseconds.")
-    parser.add_argument("--has-attachments", action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument("--unread", action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument("--kind", choices=("test", "forward"))
-    parser.add_argument("--include-bodies", action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument("--cursor", help="Start from an API pagination cursor.")
-    parser.add_argument("--max-results", type=int, default=100, help="Maximum emails to list (default: 100).")
-    args = parser.parse_args()
-    filters = {
-        "query": args.query, "address_id": args.address_id,
-        "tag": args.tag, "tag_prefix": args.tag_prefix, "to": args.to,
-        "from_": args.from_, "subject": args.subject, "after": args.after,
-        "before": args.before, "has_attachments": args.has_attachments,
-        "unread": args.unread, "kind": args.kind, "cursor": args.cursor,
-        "include_bodies": args.include_bodies,
-    }
-    try:
-        reader = MXForwarderReader()
-        if args.email_id:
-            if any(value is not None for value in filters.values()) or args.max_results != 100:
-                parser.error("--email-id cannot be combined with list filters")
-            result = reader.get_message(args.email_id)
-        else:
-            result = reader.list_messages(
-                args.max_results, **{key: value for key, value in filters.items() if value is not None}
-            )
-    except (ValueError, RuntimeError) as exc:
-        parser.exit(1, f"Error: {exc}\n")
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-
-
-if __name__ == "__main__":
-    main()

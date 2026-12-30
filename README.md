@@ -91,32 +91,49 @@ environment or save it in `token.json` as `{"api_key": "your_api_key"}`. Do not
 commit real credentials. The reader loads the configured `token_path` (default
 `token.json`) and falls back to `MX_FORWARDER_API_KEY` if that file is missing.
 
+The MX Forwarder reader is a Python API, not a standalone command-line program.
+To import Airbnb reservations, use the project importer:
+
 ```bash
 export MX_FORWARDER_API_KEY="your_api_key"
-python -m srevices.mx_forwarder_reader --max-results 20
-python -m srevices.mx_forwarder_reader --address-id "your_address_id" --query "reservation"
-python -m srevices.mx_forwarder_reader --from "sender@example.com" --after "2026-01-01T00:00:00Z" --unread --no-include-bodies
-python -m srevices.mx_forwarder_reader --email-id "your_email_id"
+python main.py --year 2026 --month 12 --max-results 100
 ```
 
-The reader sends the key as a Bearer token and prints the API's email objects as
-JSON, newest visible first. List filters can be combined: `--address-id`, `--tag`,
-`--tag-prefix`, `--to`, `--from`, `--subject`, `--after`, `--before`,
-`--has-attachments` / `--no-has-attachments`, `--unread` / `--no-unread`,
-and `--kind test|forward`. Times are ISO-8601 or epoch milliseconds. Tags
-and tag prefixes must match `^[a-z0-9._-]{1,64}$`. Recipient matching includes
-the envelope and the first 4 KB of To/Cc addresses; sender matching includes
-the From address and envelope sender. Subject matching ignores ASCII case.
+To retrieve raw MX Forwarder messages from Python, use `MXForwarder`
+directly. The key is sent as a Bearer token, and the reader follows API
+pagination up to `max_results`:
 
-`--query` searches the subject, sender, recipient and the first 1 KB of the
+```python
+from srevices.mx_forwarder_reader import MXForwarder
+
+reader = MXForwarder()  # Reads token.json, or MX_FORWARDER_API_KEY if missing.
+messages = reader.list_messages(
+    max_results=20,
+    address_id="your_address_id",
+    query="reservation",
+    from_="sender@example.com",
+    after="2026-01-01T00:00:00Z",
+    unread=True,
+    include_bodies=False,
+)
+message = reader.get_message("your_email_id")
+```
+
+List filters can be combined: `address_id`, `tag`, `tag_prefix`, `to`,
+`from_`, `subject`, `after`, `before`, `has_attachments`, `unread`, and
+`kind` (`"test"` or `"forward"`). Times are ISO-8601 or epoch milliseconds.
+Tags and tag prefixes must match `^[a-z0-9._-]{1,64}$`. Recipient matching
+includes the envelope and the first 4 KB of To/Cc addresses; sender matching
+includes the From address and envelope sender. Subject matching ignores ASCII
+case.
+
+`query` searches the subject, sender, recipient and the first 1 KB of the
 plain-text body (or whitespace-collapsed HTML text if no text part exists).
 Up to four words may end in `*`, each with at least three preceding characters.
-Invalid queries, tags and times are reported by the API. `--no-include-bodies`
-omits bodies and headers, returning snippets while retaining codes and links.
-`--cursor` accepts an API cursor, including legacy received-at cursors; the
-reader follows subsequent pages automatically up to `--max-results`.
-The Python `list_messages` method exposes the same options (`from_` for
-`--from`).
+Invalid queries, tags and times are reported by the API. Set `include_bodies`
+to `False` to omit bodies and headers, returning snippets while retaining codes
+and links. The `cursor` option accepts an API cursor, including legacy
+received-at cursors.
 
 It reads only the authenticated account's stored messages, not sub-account
 messages; configure the address to retain email content
@@ -138,11 +155,42 @@ before the local confirmation/cancellation and sender checks.
 
 ## Add an email account type
 
-Both `GmailReader` and `MXForwarderReader` implement the `EmailReader` abstract
-class in `srevices.email_reader`. New account types can subclass it and
-implement `list_messages(query=..., max_results=...)` and `get_message(id)`.
-Query syntax, extra filters, default limits, and message fields are
-provider-specific.
+Both `GmailReader` and `MXForwarder` implement the `Email` abstract class in
+`srevices.email_reader`. New account types can subclass it and implement
+`list_messages(query=..., max_results=...)`, `get_message(id)` and
+`send_notification(subject, text, to=...)`. Query syntax, extra filters, default
+limits, message fields, and recipients are provider-specific.
+`MXForwarder` takes a test inbox's local part as `to`; `GmailReader` is read-only
+and raises `NotImplementedError`.
+
+## Monthly workflow
+
+Import reservations with `main.py`, then preview a month and run it:
+
+```bash
+python run_workflow.py --year 2026 --month 5 --section G2 --size 95 \
+  --businesses 1 --rooms 1 --beds 4 --used-rooms 1 --dry-run
+```
+
+Remove `--dry-run` to open the browser. The workflow:
+
+1. Saves an AADE short-term letting **draft** for each non-canceled reservation
+   that checks out in the month, using the host payout as the total rent.
+   Saved reservations are marked in TinyDB and skipped next time
+   (`--redeclare` overrides this).
+2. Adds up the nights that fall in the month, splitting stays that cross two
+   months, and **temporarily saves** them as daily uses in the climate
+   resilience tax form.
+
+Nothing is finally submitted. Credentials and `property_id` come from
+`aade_credentials_secret.json`. Use `--skip-aade` or `--skip-climate` to run one step.
+
+Every run except `--dry-run` ends by posting a `SUCCESS` or `FAILURE` message to
+the MX Forwarder test inbox `hub-pzq68` (`--notify-inbox`), using the API key in
+`mx-forwarder_credentials_secret.json` (`--mx-token`). MX Forwarder stores it
+without emailing anyone, and deletes it after the plan's test retention.
+The message lists the reservation IDs and dates that succeeded, failed, or were
+not attempted. A failed stay declaration does not stop the remaining ones.
 
 ## Run tests
 
@@ -151,6 +199,45 @@ python -m unittest discover -s tests
 ```
 
 ## AADE declaration automation
+
+To open the climate resilience tax declaration for November 2026:
+
+```bash
+python run_climate_resilience_tax_declaration.py --month 11 --action submit
+```
+
+The runner clicks the period's `Υποβολή` action and keeps the browser open
+until you press Enter. `--action submit` opens the form without saving or
+finalizing it.
+
+To also fill one section of the form, choose it with `--section` and pass values:
+
+```bash
+python run_climate_resilience_tax_declaration.py --month 11 --action submit \
+  --section G2 --size 95 --businesses 1 --rooms 1 --beds 4 --used-rooms 1 \
+  --daily-uses 10 --free-daily-uses 0
+```
+
+| `--section` | Form section | Daily uses also need |
+|---|---|---|
+| `A` | Α. Ξενοδοχεία (page 1) | `--stars 1-2\|3\|4\|5` |
+| `B` | Β. Ενοικιαζόμενα δωμάτια | |
+| `G1` | Γ.1 Δωμάτια - διαμερίσματα | |
+| `G2` | Γ.2 Μονοκατοικίες | `--size <m²>` |
+| `D` | Δ. Βίλες | |
+| `E` | Ε. Τουριστικές κατοικίες | `--size <m²>` |
+
+A size above 80 m² uses the "> 80" row; otherwise the "< 80" row.
+The page calculates taxable days and amounts.
+
+Use `--action temporary_save` instead of `--action submit` to click
+`Πρ. Αποθήκευση` after filling. Review the resulting page for confirmation;
+this does not finalize the declaration.
+
+Credentials are read from
+`aade_credentials_secret.json` by default; use `--credentials-file` to choose
+another file. Run the script with `--help` for all options. Passing a password
+on the command line can expose it to other users and shell history.
 
 The project includes `srevices/aade_declaration.py` to automate TAXISnet short-term letting declarations.
 

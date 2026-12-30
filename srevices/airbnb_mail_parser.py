@@ -329,7 +329,9 @@ class AirbnbMailParser:
             checkout = self._parse_reservation_date(parsed.get('checkout', ''), year)
             if checkin is None or checkout is None:
                 raise ValueError(f"Could not parse both reservation dates for message {msg_data.get('id', '<unknown>')}")
-            #
+            # Yearless dates get the same year, so a December-January stay needs a rollover.
+            if checkout < checkin:
+                checkout = checkout.replace(year=checkout.year + 1)
             parsed['checkin'] = checkin.strftime('%d/%m/%Y')
             parsed['checkout'] = checkout.strftime('%d/%m/%Y')
             reservations.append(parsed)
